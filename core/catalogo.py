@@ -1119,6 +1119,13 @@ def _filas_de_texto(ruta: str):
     columnas, delimitador = leer_encabezado(ruta)
 
     def filas():
+        """
+        Recorre el archivo fila a fila sin cargarlo entero en memoria.
+
+        Yields:
+            Un diccionario columna -> valor por cada fila de datos, tal como
+            lo entrega `csv.DictReader` con el delimitador detectado.
+        """
         with open(ruta, encoding="utf-8-sig", errors="replace",
                   newline="") as fh:
             for fila in csv.DictReader(fh, delimiter=delimitador):
@@ -1255,6 +1262,13 @@ def _filas_de_excel(ruta: str):
         return [], iter(()), "el libro esta vacio"
 
     def filas():
+        """
+        Recorre las hojas del libro saltandose titulos y cabeceras.
+
+        Yields:
+            Un diccionario columna -> valor por cada fila de datos, con la
+            hoja de la que sale en la clave `__hoja__`.
+        """
         # Se vuelve a abrir porque en modo `read_only` el libro no se puede
         # recorrer dos veces: el iterador del XML ya se consumio al leer la
         # cabecera.
@@ -1400,6 +1414,19 @@ def resumir_tabla(ruta: str, maximo_filas: int = None) -> dict:
         abrir = _filas_de_texto
 
     def fallo(mensaje, filas=0):
+        """
+        Arma la respuesta de un resumen que no se pudo hacer.
+
+        Args:
+            mensaje: Motivo del fallo. Se recorta a 160 caracteres porque va a
+                la interfaz, no a un registro.
+            filas: Filas que se habian alcanzado a leer, si alguna.
+
+        Returns:
+            El mismo diccionario que devuelve un resumen correcto, con las
+            listas vacias y la clave `error` puesta, para que quien llame no
+            tenga que distinguir dos formas de respuesta.
+        """
         return {"lineas": [], "filas": filas, "columnas_resumidas": [],
                 "segundos": round(time.time() - arranque, 1),
                 "error": mensaje[:160]}

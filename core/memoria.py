@@ -135,6 +135,12 @@ def registrar_sesion(sesion_id: str, titulo: Optional[str] = None) -> dict:
 
     Returns:
         Los datos de la sesion, ya creada o actualizada.
+
+    Raises:
+        ValueError: Si `sesion_id` no tiene forma de identificador. Se levanta
+            en vez de apanarlo: guardar los mensajes bajo un identificador
+            inventado los separaria de la conversacion que se esta viendo, y
+            eso se descubre semanas despues.
     """
     if not es_identificador_de_sesion(sesion_id):
         # Se levanta en vez de apanarlo. Guardar los mensajes bajo un

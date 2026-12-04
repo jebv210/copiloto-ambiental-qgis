@@ -557,7 +557,22 @@ try:
     # Se escribe un TIFF minimo con las etiquetas de GeoTIFF en metros, que
     # es como venia el mapa base del equipo: Pseudo-Mercator, no grados.
     def _escribir_tif(ruta, ancho, alto, escala, amarre):
-        """Escribe un TIFF minimo con etiquetas de georreferenciacion."""
+        """
+        Escribe un TIFF minimo con etiquetas de georreferenciacion.
+
+        Se arma a mano, byte a byte, para no depender de GDAL ni de rasterio en
+        una bateria que justamente comprueba como se lee un raster.
+
+        Args:
+            ruta: Destino del archivo.
+            ancho: Pixeles de ancho, que va a la etiqueta 256.
+            alto: Pixeles de alto, que va a la etiqueta 257.
+            escala: Par `(x, y)` con el tamano de pixel, etiqueta 33550.
+            amarre: Seis numeros del punto de amarre, etiqueta 33922.
+
+        Returns:
+            None. Escribe el archivo.
+        """
         entradas = [(256, 4, 1, ancho), (257, 4, 1, alto)]
         extra = b""
         posicion_extra = 8 + 2 + 12 * 4 + 4
@@ -738,7 +753,22 @@ _abrir_de_verdad = open
 
 
 def _abrir_contando(ruta, *a, **k):
-    """Abre como siempre, dejando constancia de que documento se leyo."""
+    """
+    Abre como siempre, dejando constancia de que documento se leyo.
+
+    Sustituye a `builtins.open` durante la prueba: es la unica forma de
+    comprobar que el corpus NO vuelve a abrir un documento que ya tenia en
+    cache, sin tocar el codigo del corpus para que se deje medir.
+
+    Args:
+        ruta: Lo primero que recibe `open`. Solo se anota si acaba en .md,
+            .pdf, .docx o .xlsx.
+        a: Resto de argumentos posicionales, que se pasan tal cual.
+        k: Argumentos por nombre, que se pasan tal cual.
+
+    Returns:
+        Lo que devuelva el `open` de verdad.
+    """
     if str(ruta).endswith((".md", ".pdf", ".docx", ".xlsx")):
         _abiertos.append(os.path.basename(str(ruta)))
     return _abrir_de_verdad(ruta, *a, **k)

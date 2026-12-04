@@ -46,7 +46,19 @@ def restaurar_entorno() -> None:
 
 
 def comprobar(titulo: str, condicion: bool, detalle: str = "") -> None:
-    """Registra el resultado de una comprobacion."""
+    """
+    Registra el resultado de una comprobacion.
+
+    Args:
+        titulo: Nombre de la comprobacion, tal como sale en el listado.
+        condicion: Lo que se esperaba. Verdadero suma un acierto; falso anota
+            un fallo.
+        detalle: Lo que se observo de verdad. Se imprime en los dos casos,
+            porque un acierto sin el dato no deja comprobar nada a mano.
+
+    Returns:
+        None. Escribe en los contadores del modulo e imprime la linea.
+    """
     global ACIERTOS
     if condicion:
         ACIERTOS += 1
@@ -57,7 +69,22 @@ def comprobar(titulo: str, condicion: bool, detalle: str = "") -> None:
 
 
 def omitir(titulo: str, motivo: str) -> None:
-    """Deja constancia de lo que no se pudo comprobar."""
+    """
+    Deja constancia de lo que no se pudo comprobar.
+
+    Una prueba omitida no es una prueba aprobada: se cuenta aparte para que el
+    resumen final no haga pasar por verde lo que nunca se llego a ejecutar
+    (sin clave, sin servicio levantado, sin cuota).
+
+    Args:
+        titulo: Nombre de la comprobacion que se salta.
+        motivo: Por que se salta. Es lo que se lee para decidir si hay que
+            levantar algo y volver a pasarla.
+
+    Returns:
+        None. Solo imprime la linea: esta bateria no lleva contador de
+        omitidas.
+    """
     print(f"  [--- ] {titulo}: omitido ({motivo})")
 
 
@@ -563,19 +590,49 @@ class _FuenteDePrueba:
     nombre = "prueba"
 
     def __init__(self, carpeta):
+        """
+        Args:
+            carpeta: Carpeta propia donde esta fuente deja sus descargas. Es
+                una temporal de la prueba, nunca la del proyecto: la limpieza
+                borra todo lo que hay dentro.
+
+        Returns:
+            None.
+        """
         self.carpeta = carpeta
 
     def carpeta_temporal(self):
+        """
+        Returns:
+            La carpeta de descargas de esta fuente.
+        """
         return self.carpeta
 
     def limpiar(self):
+        """
+        Borra lo descargado y dice cuanto habia.
+
+        Returns:
+            Diccionario con `archivos` (cuantos habia antes de borrar) y
+            `megas`, en el mismo formato que devuelven las fuentes de verdad.
+        """
         cuantos = sum(len(a) for _, _, a in os.walk(self.carpeta))
         shutil.rmtree(self.carpeta, ignore_errors=True)
         return {"archivos": cuantos, "megas": 0.0}
 
 
 def _plantar(carpeta, cuantos=2):
-    """Deja archivos como los que quedarian de una descarga a medias."""
+    """
+    Deja archivos como los que quedarian de una descarga a medias.
+
+    Args:
+        carpeta: Donde se plantan. Se crea la subcarpeta "Sin categoria", que
+            es la que usa la fuente cuando un archivo no viene clasificado.
+        cuantos: Cuantos archivos plantar.
+
+    Returns:
+        None. Escribe los archivos, de 50 KB de bytes al azar cada uno.
+    """
     sub = os.path.join(carpeta, "Sin categoria")
     os.makedirs(sub, exist_ok=True)
     for i in range(cuantos):
@@ -599,7 +656,21 @@ _vistos = {"antes_de_caer": 0}
 
 
 def _indexacion_que_se_cae(forzar=False, progreso=None):
-    """Descarga y se cae, como cuando se agota la cuota de embeddings."""
+    """
+    Descarga y se cae, como cuando se agota la cuota de embeddings.
+
+    Sirve para comprobar que la limpieza se ejecuta igual cuando la indexacion
+    revienta a medias: lo descargado no puede quedarse en el disco.
+
+    Args:
+        forzar: Se acepta para que la firma coincida con la de
+            `_indexar_todo`. No se usa.
+        progreso: Igual que el anterior. No se usa.
+
+    Raises:
+        RuntimeError: Siempre, imitando el "cuota de embeddings agotada" que
+            es el fallo real que se vio.
+    """
     _plantar(_fuente_falsa.carpeta, cuantos=2)
     _vistos["antes_de_caer"] = sum(
         len(a) for _, _, a in os.walk(_fuente_falsa.carpeta))
@@ -687,7 +758,18 @@ try:
     _gastadas = {"n": 0}
 
     def _embeber_contado(_textos, *_a, **_k):
-        """Sustituto que cuenta cuanto se habria gastado de verdad."""
+        """
+        Sustituto que cuenta cuanto se habria gastado de verdad.
+
+        Args:
+            _textos: Fragmentos que se habrian embebido. Se cuentan.
+            _a: Resto de posicionales, que se ignoran.
+            _k: Argumentos por nombre, que se ignoran.
+
+        Returns:
+            Un vector de 768 ceros por texto. Aqui se mide la cuota que
+            costaria el documento, no la calidad de la busqueda.
+        """
         _gastadas["n"] += len(_textos)
         return [[0.0] * 768 for _ in _textos]
 
@@ -762,7 +844,18 @@ _embeber_real = _vc.embeber
 
 
 def _embeber_caido(*_a, **_k):
-    """Simula el corte SSL que se midio en produccion."""
+    """
+    Simula el corte SSL que se midio en produccion.
+
+    Args:
+        _a: Posicionales de `embeber`, que se ignoran.
+        _k: Argumentos por nombre, que se ignoran.
+
+    Raises:
+        RuntimeError: Siempre, con el mismo mensaje de SSL que se observo, para
+            comprobar que el motivo que se guarda es el de verdad y no uno
+            inventado.
+    """
     raise RuntimeError("[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred")
 
 
@@ -820,7 +913,22 @@ try:
     _VEREDAS = ["El Jordan", "Palmichal", "La Hondita", "Juanes"]
 
     def _libro(ruta, filas_n, hojas=("datos",)):
-        """Escribe un .xlsx y devuelve la suma real de area_ha."""
+        """
+        Escribe un .xlsx y devuelve la suma real de area_ha.
+
+        La semilla del azar es el numero de filas, asi que dos ejecuciones con
+        las mismas filas escriben el mismo libro. Hace falta para poder
+        comparar la suma que calcula el resumen con la de verdad.
+
+        Args:
+            ruta: Destino del libro.
+            filas_n: Filas de datos por hoja.
+            hojas: Nombres de las hojas a crear.
+
+        Returns:
+            La suma de la columna `area_ha` de todas las hojas, que es con la
+            que se contrasta el resumen agregado.
+        """
         import random as _rnd
         _rnd.seed(filas_n)
         total = 0.0
@@ -878,6 +986,17 @@ try:
     _gasto_x = {"n": 0}
 
     def _contar_x(_textos, *_a, **_k):
+        """
+        Cuenta los textos del Excel grande en vez de embeberlos.
+
+        Args:
+            _textos: Fragmentos que se habrian embebido. Se cuentan.
+            _a: Resto de posicionales, que se ignoran.
+            _k: Argumentos por nombre, que se ignoran.
+
+        Returns:
+            Un vector de 768 ceros por texto.
+        """
         _gasto_x["n"] += len(_textos)
         return [[0.0] * 768 for _ in _textos]
 
@@ -1031,7 +1150,21 @@ _antes_lote = vectorial._embeber_lote
 
 
 def _lote_sin_cuota(cliente, lote, config, reintentar=True):
-    """Ni un vector: la cuota se agoto."""
+    """
+    Ni un vector: la cuota se agoto.
+
+    Args:
+        cliente: Cliente de Gemini. No se usa.
+        lote: Fragmentos del lote. No se usa.
+        config: Configuracion de la llamada. No se usa.
+        reintentar: Igual que en `_embeber_lote`. No se usa.
+
+    Raises:
+        RuntimeError: Siempre, con el 429 RESOURCE_EXHAUSTED que devuelve la
+            API cuando se agota la cuota. Permite comprobar que lo que ya
+            estaba en la cache local se conserva aunque lo nuevo no se pueda
+            pedir.
+    """
     raise RuntimeError("429 RESOURCE_EXHAUSTED")
 
 
@@ -1090,7 +1223,23 @@ _intentos = {"n": 0}
 
 
 def _lote_que_cuenta(cliente, lote, config, reintentar=True):
-    """Cuenta cuantas veces se le pregunta a la API y siempre dice que no."""
+    """
+    Cuenta cuantas veces se le pregunta a la API y siempre dice que no.
+
+    Con esto se comprueba que, una vez visto el primer 429, no se sigue
+    insistiendo lote tras lote: gastar cuarenta llamadas para recibir cuarenta
+    negativas retrasa la indexacion sin ganar nada.
+
+    Args:
+        cliente: Cliente de Gemini. No se usa.
+        lote: Fragmentos del lote. No se usa.
+        config: Configuracion de la llamada. No se usa.
+        reintentar: Igual que en `_embeber_lote`. No se usa.
+
+    Raises:
+        RuntimeError: Siempre, con un 429, despues de sumar un intento al
+            contador.
+    """
     _intentos["n"] += 1
     raise RuntimeError("429 RESOURCE_EXHAUSTED quota")
 
@@ -1158,14 +1307,49 @@ class _QdrantDePega:
     """Cliente de mentira que sirve unos puntos y nada mas."""
 
     def __init__(self, puntos):
+        """
+        Args:
+            puntos: Cargas (`payload`) que este cliente va a servir, en el
+                mismo formato con el que las guarda la indexacion.
+
+        Returns:
+            None.
+        """
         self.puntos = puntos
 
     def collection_exists(self, _nombre):
+        """
+        Args:
+            _nombre: Nombre de la coleccion. Se ignora.
+
+        Returns:
+            True siempre: aqui no se esta probando si la coleccion existe.
+        """
         return True
 
     def scroll(self, **_k):
+        """
+        Sirve de una vez todos los puntos que se le dieron al construirlo.
+
+        Args:
+            _k: Argumentos del scroll de Qdrant (limite, desplazamiento,
+                filtros). Se ignoran: no hay paginacion que probar.
+
+        Returns:
+            Tupla `(puntos, siguiente)` como la del cliente de verdad, con
+            `siguiente` a None para decir que no queda mas que recorrer.
+        """
         class _P:
+            """Punto de mentira: solo tiene la carga, que es lo que se lee."""
+
             def __init__(self, carga):
+                """
+                Args:
+                    carga: Diccionario que se expone como `payload`.
+
+                Returns:
+                    None.
+                """
                 self.payload = carga
         return [_P(c) for c in self.puntos], None
 

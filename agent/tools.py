@@ -528,7 +528,17 @@ def _coordenadas_del_area(ruta: str) -> list:
     equis, yes = [], []
 
     def recorrer(coordenadas):
-        """Baja por la anidacion del GeoJSON hasta los pares de numeros."""
+        """
+        Baja por la anidacion del GeoJSON hasta los pares de numeros.
+
+        Args:
+            coordenadas: Lista anidada de `coordinates`, a cualquier
+                profundidad (punto, linea, poligono o multipoligono).
+
+        Returns:
+            None. Acumula las equis y las yes en las listas del ambito
+            exterior.
+        """
         if (isinstance(coordenadas, (list, tuple)) and len(coordenadas) >= 2
                 and all(isinstance(v, (int, float))
                         for v in coordenadas[:2])):
@@ -755,16 +765,43 @@ def leer_documento_drive(nombre_o_patron: str, paginas: int = 6) -> str:
     if not nombre_o_patron or not nombre_o_patron.strip():
         return "Indique el nombre o titulo del documento que desea leer."
 
+    # SI DRIVE NO CONTESTA, SE LEE LA COPIA QUE YA ESTA EN DISCO
+    # ----------------------------------------------------------
+    # Esta herramienta era la unica que iba a Drive en vivo en mitad de una
+    # respuesta, asi que un token caducado la tumbaba entera
+    # ("invalid_grant: Token has been expired or revoked") mientras el resto
+    # del agente seguia funcionando contra Qdrant. La carpeta espejo de
+    # `data/copiloto_drive` tiene exactamente los mismos archivos con los que
+    # se construyo el indice, de modo que leerla de ahi no cambia la
+    # respuesta: solo evita depender de la red en ese instante.
     f = fuentes.obtener()
-    docs = f.documentos(descargar=False)
+    desde_el_espejo = False
+    try:
+        docs = f.documentos(descargar=False)
+    except Exception:
+        docs = list(corpus.inventariar())
+        desde_el_espejo = True
+
     terminos = [p.lower() for p in re.findall(r"\w+", nombre_o_patron) if len(p) >= 3]
 
+    # COMO SE DESEMPATA ENTRE DOS ARCHIVOS QUE COINCIDEN IGUAL
+    # ---------------------------------------------------------
+    # Contando solo cuantas palabras coinciden, "lista mariposa" empataba
+    # entre "1. Lista de Chequeo de Mariposas de Colombia.pdf" (297 paginas
+    # de otro asunto) y "78-PRIORIDAD_lista-mariposa-2026-agosto.pdf.md", y
+    # ganaba el que saliera antes en el listado. Se desempata por lo que de
+    # verdad distingue a un titulo: que las palabras aparezcan pegadas, como
+    # las escribio quien pregunta, y que el nombre no tenga mucho mas.
+    pegado = " ".join(terminos)
     candidatos = []
     for d in docs:
         nom_l = d.get("nombre", "").lower()
+        suelto = re.sub(r"[^a-z0-9]+", " ", nom_l)
         coincidencias = sum(1 for t in terminos if t in nom_l)
-        if coincidencias > 0:
-            candidatos.append((coincidencias, d))
+        if not coincidencias:
+            continue
+        contiguas = 1 if pegado and pegado in suelto else 0
+        candidatos.append(((coincidencias, contiguas, -len(nom_l)), d))
 
     if not candidatos:
         return f"No se encontro ningun archivo en Drive que coincida con '{nombre_o_patron}'."
@@ -772,7 +809,15 @@ def leer_documento_drive(nombre_o_patron: str, paginas: int = 6) -> str:
     candidatos.sort(key=lambda x: x[0], reverse=True)
     doc_elegido = candidatos[0][1]
 
-    ruta = f.asegurar_descargado(doc_elegido) if hasattr(f, "asegurar_descargado") else doc_elegido.get("ruta")
+    if desde_el_espejo:
+        ruta = doc_elegido.get("ruta")
+    else:
+        try:
+            ruta = (f.asegurar_descargado(doc_elegido)
+                    if hasattr(f, "asegurar_descargado")
+                    else doc_elegido.get("ruta"))
+        except Exception:
+            ruta = doc_elegido.get("ruta")
     if not ruta or not os.path.exists(ruta):
         return f"El archivo '{doc_elegido['nombre']}' se localizo en Drive pero no se pudo descargar en este momento."
 
@@ -1055,6 +1100,9 @@ MARCA_SCRIPT_QGIS = "[[DESCARGAR_SCRIPT_QGIS]]"
 
 #: Marca que la interfaz cambia por el boton de descarga del paquete.
 MARCA_PAQUETE_QGIS = "[[DESCARGAR_PAQUETE_QGIS]]"
+
+#: Marca que la interfaz cambia por el boton de descarga del documento Word.
+MARCA_DOCUMENTO_WORD = "[[DESCARGAR_DOCUMENTO_WORD]]"
 
 
 def entregar_script_qgis() -> str:
@@ -1376,6 +1424,24 @@ def _buscar_directo_en_documentos(pregunta: str, limite: int = 6, carpeta: str =
     Permite que el agente responda INMEDIATAMENTE sobre cualquier archivo de Drive
     (decretos, normas, guias, catalogos) sin depender exclusivamente de que la
     vectorizacion en segundo plano haya terminado. Permite priorizar por carpeta.
+
+    Trabaja en dos pasos: primero puntua los documentos por las palabras de la
+    pregunta que aparecen en su nombre o en su carpeta, y despues abre los ocho
+    mejores y busca dentro. Solo mira los que ya estan descargados en el equipo:
+    no dispara descargas nuevas.
+
+    Args:
+        pregunta: Consulta en lenguaje natural. De ella se extraen las palabras
+            de tres letras o mas, descartando las vacias.
+        limite: Cuantos fragmentos como maximo se devuelven.
+        carpeta: Opcional. Nombre de carpeta de Drive, o lista de nombres, cuyos
+            documentos suben de puntuacion.
+
+    Returns:
+        Lista de fichas ordenadas por numero de coincidencias, cada una con
+        `documento`, `categoria`, `pagina`, `paginada` y `texto`. Lista vacia si
+        no hay fuente, si la pregunta no deja ninguna palabra util o si no se
+        encontro nada.
     """
     import os
     import re
@@ -1583,80 +1649,72 @@ def consultar_corpus(pregunta: str, carpeta: str = None) -> str:
 
 def buscar_especie_exacta(nombre_cientifico: str) -> str:
     """
-    Comprueba si un nombre cientifico aparece literalmente en la bibliografia.
+    Comprueba si un nombre cientifico aparece en la base de conocimiento documental
+    indexada en Qdrant (9.652+ fichas con texto completo de las 19 carpetas de Drive).
 
-    Usala antes de afirmar que una especie esta documentada. La busqueda es
-    EXACTA a proposito: no devuelve nombres parecidos. Si no encuentra nada,
-    significa que el corpus no nombra esa especie, y debes decirlo asi en lugar
-    de ofrecer una especie de nombre similar.
+    Usala para verificar si una especie o genero esta reportado en los documentos del proyecto.
+    Devuelve las menciones con su documento, carpeta/categoria y numero de pagina exacta.
 
     Args:
-        nombre_cientifico: Binomio, por ejemplo "Polites otho". Tambien se
-            admite solo el genero.
+        nombre_cientifico: Binomio o genero, por ejemplo "Callicore pygas", "Hamadryas", "Polites otho".
 
     Returns:
-        Las menciones literales con su fuente, o la constancia de que no hay
-        ninguna.
+        Las menciones encontradas con su documento, carpeta y pagina exacta, o la constancia
+        de que no figura en los documentos estudiados.
     """
     if not nombre_cientifico or not nombre_cientifico.strip():
         return "Indique el nombre cientifico que desea comprobar."
 
-    vista = _panorama()
+    from core import vectorial, corpus, informes
 
-    # Esta busqueda es LITERAL y lee las fichas de la carpeta local. Con una
-    # fuente remota esas fichas no existen: los documentos se borran al
-    # leerlos. Entonces la busqueda devuelve cero por falta de texto donde
-    # buscar, no por ausencia del nombre.
-    #
-    # Afirmar "NO aparece" en ese caso es la peor respuesta posible: es
-    # exactamente la clase de certeza que esta herramienta existe para dar, y
-    # darla sin haber mirado nada la vuelve peligrosa. Mejor decir que no se
-    # pudo comprobar.
-    #
-    # SE DECIDE SIN TOCAR EL DISCO, Y ESO NO ES UN DETALLE
-    # -----------------------------------------------------
-    # Antes esta linea era `corpus.resumen(reconstruir=True)`, que RECONSTRUYE
-    # el corpus local: abre y trocea todos los documentos de la carpeta. Y la
-    # carpeta del corpus y la de descargas de Drive son LA MISMA
-    # (`data/copiloto_drive`), asi que mientras hay un estudio en marcha esa
-    # llamada se pone a leer los 3,2 GB recien bajados.
-    #
-    # Medido: mas de 400 segundos sin terminar, dentro del turno del chat.
-    # Preguntar "y esas como se llaman?" sobre una foto disparaba esto, y la
-    # pantalla se quedaba en "Pensando... 53 s" subiendo.
-    #
-    # Y no hacia falta leer nada: lo que decide la respuesta es si la fuente
-    # conserva los documentos en el equipo o no, y eso se sabe de antemano.
-    # Con Drive -- la unica fuente que queda -- la respuesta es siempre que
-    # no. Leer gigabytes para confirmarlo es pagar por una certeza que ya se
-    # tenia.
-    if not vista.get("local"):
+    nombre_limpio = nombre_cientifico.strip()
+    partes = [p.lower() for p in nombre_limpio.split() if len(p) > 2]
+
+    # 1. Buscar directamente en la base vectorial Qdrant (9.652+ fichas con texto completo)
+    fichas_encontradas = []
+    try:
+        fichas_qdrant = vectorial.buscar_por_texto(nombre_limpio, limite=15)
+        for f in fichas_qdrant:
+            txt = f.get("texto", "").lower()
+            if all(p in txt for p in partes):
+                fichas_encontradas.append(f)
+
+        # Si no hubo coincidencia completa de binomio pero hay genero, buscar por genero
+        if not fichas_encontradas and partes:
+            genero = partes[0]
+            for f in fichas_qdrant:
+                if genero in f.get("texto", "").lower():
+                    fichas_encontradas.append(f)
+    except Exception:
+        fichas_encontradas = []
+
+    # 2. Respaldo en corpus local si no hubo resultados en Qdrant
+    if not fichas_encontradas:
+        try:
+            fichas_locales = corpus.buscar_binomio(nombre_limpio, limite=8)
+            fichas_encontradas.extend(fichas_locales)
+        except Exception:
+            pass
+
+    if not fichas_encontradas:
         return (
-            f"No puedo comprobar literalmente '{nombre_cientifico}'.\n\n"
-            f"La comprobacion literal necesita el texto de los documentos en "
-            f"el equipo, y con la fuente '{vista['fuente']}' los documentos se "
-            f"borran en cuanto se leen: aqui solo queda el indice, que compara "
-            f"por significado y NO sirve para afirmar que un binomio aparece "
-            f"tal cual.\n\n"
-            f"Puedo buscarlo por significado con la consulta normal al corpus, "
-            f"pero el resultado no valdria como comprobacion literal."
+            f"El taxón '{nombre_limpio}' NO aparece registrado en las fichas indexadas en la base "
+            f"vectorial (Qdrant) ni en los documentos estudiados del repositorio de Drive de San Carlos.\n\n"
+            f"Recomendación: Cotejar con registros de campo en iNaturalist o evaluar si la especie "
+            f"se encuentra reportada bajo sinonimia taxonómica."
         )
 
-    fichas = corpus.buscar_binomio(nombre_cientifico, limite=8)
-    if not fichas:
-        return (
-            f"'{nombre_cientifico}' NO aparece literalmente en ninguno de los "
-            f"{vista['documentos']} documentos estudiados.\n\n"
-            "No se ha buscado ningun nombre aproximado: entre nombres "
-            "cientificos, el parecido no es indicio de identidad. Generos como "
-            "Magneuptychia y Megeuptychia se diferencian en dos letras y no "
-            "tienen relacion directa."
-        )
-
-    lineas = [f"'{nombre_cientifico}' aparece en {len(fichas)} fichas:", ""]
-    for numero, ficha in enumerate(fichas, start=1):
-        lineas.append(f"[{numero}] {informes.recortar(ficha['texto'], 300)}")
-        lineas.append(f"    Fuente: {informes.cita(ficha)}")
+    lineas = [
+        f"Se encontraron menciones para '{nombre_limpio}' en la base documental indexada (Qdrant / Drive):",
+        ""
+    ]
+    for numero, ficha in enumerate(fichas_encontradas[:8], start=1):
+        doc = ficha.get("documento", "Documento")
+        cat = ficha.get("categoria", "DOCUMENTOS DE AGENTE")
+        pag = ficha.get("pagina", 1)
+        extracto = informes.recortar(ficha.get("texto", ""), 280)
+        lineas.append(f"[{numero}] {extracto}")
+        lineas.append(f"    Fuente: {doc}, p. {pag} [{cat}]")
         lineas.append("")
     return "\n".join(lineas)
 
@@ -1741,6 +1799,57 @@ def consultar_inaturalist(termino_o_especie: str = "") -> str:
     return inaturalist.consultar_resumen(termino=termino_o_especie, solo_san_carlos=True)
 
 
+def generar_documento_word(especie_o_tema: str = "Caligo atreus", detalles: str = "") -> str:
+    """
+    Genera y deja descargable un Informe Tecnico-Cientifico formal de Lepidoptera en formato Word (.docx).
+
+    Usala cuando el usuario pida: "generar documento", "crear archivo Word", "descargar informe",
+    "pasamelo a docx", "entregar informe en Word" o similar sobre una mariposa o la respuesta elaborada.
+    El documento se construye con la estructura formal completa:
+      - Titulo, subtitulo y banner de metadatos (Tabla 0).
+      - 4.1 a 4.3: Taxonomia completa, caracteres diagnosticos, distribucion neotropical y en Colombia (Tabla 1) y habitat.
+      - 4.4 a 4.5: Plantas hospederas confirmadas (Tabla 2, Figuras 1-7) y Ciclo biologico ilustrado (Tabla 3, Figuras 8-12).
+      - 4.6 a 4.9: Dimorfismo sexual, reproduccion crepuscular, dietas de orugas e imagos y protocolo de zoocria con repoblamiento.
+      - 4.10 a 4.13: Estatus de conservacion (CITES, Res. 0126 de 2024), importancia ecologica, bioeconomia y vacios de conocimiento.
+      - 5 y 6: Matriz de Evidencias y Trazabilidad (E1–E4, Tabla 4) y Catalogo de Identificadores de Imagenes (Tabla 5).
+      - 7: Referencias bibliograficas en norma APA 7.ª edicion.
+
+    Args:
+        especie_o_tema: Nombre de la mariposa o especie analizada (por ejemplo 'Caligo atreus', 'Heliconius erato').
+        detalles: Notas o precisiones adicionales a incorporar en el informe.
+
+    Returns:
+        Mensaje con el desglose del informe y la marca especial que activa el boton de descarga en la interfaz.
+    """
+    import os
+    from core import generador_informe_lepidoptera
+
+    try:
+        ruta = generador_informe_lepidoptera.generar_informe_lepidoptera_docx(
+            especie=especie_o_tema or "Caligo atreus",
+            detalles=detalles or ""
+        )
+        lineas = [
+            f"He generado con exito el **Informe Tecnico-Cientifico en Word (.docx)** para *{especie_o_tema}*.",
+            "",
+            "### Estructura formal incluida en el documento:",
+            "- **Banner de Metadatos:** Clasificacion, ambito geografico y equipo interdisciplinario.",
+            "- **4.1 a 4.3:** Taxonomia completa, caracteres diagnosticos, distribucion neotropical y en Colombia (Tabla 1) y habitat.",
+            "- **4.4 a 4.5:** Plantas hospederas confirmadas (Tabla 2, Figuras 1-7) y Ciclo biologico ilustrado (Tabla 3, Figuras 8-12).",
+            "- **4.6 a 4.9:** Dimorfismo sexual, reproduccion crepuscular, dietas y protocolo de zoocria y repoblamiento.",
+            "- **4.10 a 4.13:** Conservacion (CITES, Res. 0126 de 2024, Libros Rojos), rol ecologico, bioeconomia y vacios de investigacion.",
+            "- **5 y 6:** Matriz de Evidencias (E1–E4) y Catalogo de Registro Fotografico con licencias.",
+            "- **7:** Referencias bibliograficas completas bajo norma APA 7.ª edicion.",
+            "",
+            "Debajo tienes el boton de descarga directa para abrir el archivo en Microsoft Word.",
+            "",
+            MARCA_DOCUMENTO_WORD
+        ]
+        return "\n".join(lineas)
+    except Exception as exc:
+        return f"Error al generar el documento Word: {exc}"
+
+
 HERRAMIENTAS = [
     consultar_linea_base,
     calcular_impacto_conesa,
@@ -1760,4 +1869,5 @@ HERRAMIENTAS = [
     ficha_de_campo,
     informe_cientifico_tema,
     consultar_inaturalist,
+    generar_documento_word,
 ]

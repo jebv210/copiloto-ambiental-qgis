@@ -33,6 +33,9 @@ BATERIAS = [
     ("probar_agente.py",
      "Agente: memoria, imagenes, estudio del corpus y portabilidad",
      True),
+    ("probar_banco_preguntas.py",
+     "Banco de preguntas: diez respuestas que tienen que salir del listado",
+     True),
     ("probar_qgis.py",
      "Script de QGIS: carga de capas y deteccion de coordenadas",
      False),
@@ -117,7 +120,16 @@ def ejecutar(archivo: str) -> tuple:
 
 
 def main() -> int:
-    """Ejecuta las baterias y devuelve el codigo de salida."""
+    """
+    Ejecuta las baterias y devuelve el codigo de salida.
+
+    Con `--rapido` se salta las que necesitan servicios levantados (Qdrant,
+    n8n, la API), para poder pasar la revision sin montar nada.
+
+    Returns:
+        0 si todas las baterias ejecutadas acabaron bien, 1 si alguna fallo.
+        Ese codigo es el que permite encadenarlo antes de una entrega.
+    """
     rapido = "--rapido" in sys.argv
     resultados = []
 

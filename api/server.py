@@ -72,6 +72,7 @@ app = FastAPI(
 # quien la visita. Si la interfaz se publica en otra direccion, se anade con
 # ORIGENES_PERMITIDOS, separando por comas.
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 _PUERTO_INTERFAZ = os.environ.get("STREAMLIT_PORT", "8501")
 ORIGENES_PERMITIDOS = [
@@ -89,6 +90,64 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
+
+
+# ==============================================================================
+# CLAVE COMPARTIDA, SOLO SI SE PUBLICA FUERA DEL EQUIPO
+# ==============================================================================
+# En local no hace falta nada: la API escucha en el equipo y quien la alcanza
+# ya esta dentro. Pero en cuanto se publica -- detras de un dominio, de un
+# tunel o de un sitio en WordPress -- deja de bastar, porque esta API puede
+# lanzar un reindexado entero y gastar la cuota del modelo. No es una API de
+# solo lectura.
+#
+# El freno es deliberadamente simple y se enciende solo: si existe la variable
+# CLAVE_API, toda peticion debe traer esa clave en la cabecera
+# `X-Clave-Copiloto`. Si la variable no existe, no cambia absolutamente nada,
+# de modo que ningun despliegue local se rompe por haber anadido esto.
+#
+# QUE QUEDA FUERA DEL FRENO, Y POR QUE
+# ------------------------------------
+# La raiz `/`, para que un vigilante externo pueda preguntar si el servicio
+# vive sin conocer la clave, y las peticiones OPTIONS, que son el preambulo
+# que el navegador manda antes de la de verdad y que no llevan cabeceras
+# propias. La peticion real que viene detras si pasa por aqui.
+#
+# ESTO NO ES AUTENTICACION DE USUARIOS
+# ------------------------------------
+# Es una puerta, no un portero: distingue a quien tiene la llave de quien no,
+# y nada mas. Quien la cruza puede hacer todo lo que la API permite. Para un
+# sitio publico, lo que va delante es el intermediario del plugin de
+# WordPress, que es el unico que conoce la clave y solo reenvia el chat.
+CLAVE_API = os.environ.get("CLAVE_API", "").strip()
+
+#: Rutas que se responden sin clave aunque el freno este puesto.
+SIN_CLAVE = ("/",)
+
+
+@app.middleware("http")
+async def exigir_clave(peticion, siguiente):
+    """
+    Deja pasar solo a quien trae la clave compartida, si es que hay clave.
+
+    Args:
+        peticion: Peticion entrante.
+        siguiente: El resto de la cadena de la aplicacion.
+
+    Returns:
+        La respuesta normal, o un 401 con el motivo si falta la clave.
+    """
+    if (CLAVE_API
+            and peticion.method != "OPTIONS"
+            and peticion.url.path not in SIN_CLAVE):
+        if peticion.headers.get("X-Clave-Copiloto", "") != CLAVE_API:
+            return JSONResponse(
+                status_code=401,
+                content={"estado": "rechazado",
+                         "detalle": ("Esta API esta publicada y pide la "
+                                     "cabecera X-Clave-Copiloto.")},
+            )
+    return await siguiente(peticion)
 
 # ==============================================================================
 # AJUSTES ELEGIDOS DESDE LA INTERFAZ
@@ -1095,7 +1154,17 @@ def estado_corpus():
         # perfectamente estudiados. Un aviso que sale siempre deja de
         # leerse.
         def _tiene_resumen(nombre: str) -> bool:
-            """Dice si esa capa ya tiene su resumen agregado en disco."""
+            """
+            Dice si esa capa ya tiene su resumen agregado en disco.
+
+            Args:
+                nombre: Nombre del archivo descartado, tal como lo trae el
+                    inventario de la fuente.
+
+            Returns:
+                True si existe `data/resumenes_capas/<nombre>.json`, es decir
+                si la capa se estudio por agregado en vez de ficha a ficha.
+            """
             import os as _os
 
             base = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
@@ -1249,6 +1318,12 @@ def agente_chat(payload: AgenteChatInput):
     Returns:
         Diccionario con `estado`, `respuesta`, `session_id`, los turnos que
         quedan en memoria y el modo en que respondio el agente.
+
+    Raises:
+        HTTPException: 400 si el `session_id` no tiene forma de identificador
+            (lleva espacios o simbolos, senal de que llego un titulo de
+            pantalla). Se contesta asi, y no con un 500, porque la peticion
+            viene mal formada: el servidor esta bien.
     """
     from agent.chatbot import ConesaAgent
     from core import memoria
@@ -1567,6 +1642,12 @@ def diagnostico_fuente(refrescar: bool = False):
 
     Es lo que mira el panel de Drive: permite comprobar la conexion y ver el
     reparto por carpeta ANTES de lanzar una sincronizacion, que puede tardar.
+
+    Args:
+        refrescar: Si es True, tira el inventario guardado y vuelve a
+            preguntarle a Drive. Es lo que manda el boton de "volver a
+            probar": sin esto habria que esperar el cuarto de hora de la caja
+            para ver un archivo recien subido.
 
     Returns:
         Diccionario con `fuente`, `listo`, `motivo`, `documentos`,

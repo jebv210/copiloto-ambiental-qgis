@@ -42,7 +42,20 @@ PLACE_ID_ANTIOQUIA = 9495
 
 
 def _hacer_peticion(url: str) -> dict:
-    """Ejecuta una peticion HTTP GET a la API de iNaturalist."""
+    """
+    Ejecuta una peticion HTTP GET a la API de iNaturalist.
+
+    No levanta nunca: iNaturalist es una fuente de apoyo, no la base del
+    informe, asi que una caida suya tiene que dejar la respuesta sin ese
+    apartado, no sin respuesta.
+
+    Args:
+        url: Direccion completa, con los parametros ya montados y escapados.
+
+    Returns:
+        El JSON ya convertido a diccionario, o un diccionario vacio si la
+        peticion fallo, tardo mas de la cuenta o no contesto 200.
+    """
     try:
         req = urllib.request.Request(
             url,
@@ -62,6 +75,15 @@ def _hacer_peticion(url: str) -> dict:
 def buscar_taxones(query: str, limite: int = 5) -> list:
     """
     Busca taxones (especies, generos, familias) por nombre comun o cientifico.
+
+    Args:
+        query: Nombre a buscar, comun o cientifico.
+        limite: Cuantos taxones devolver como maximo.
+
+    Returns:
+        Lista de diccionarios con `id`, `nombre_cientifico`, `nombre_comun`,
+        `rango`, `icono`, `foto_mediana`, `estado_conservacion` y
+        `wikipedia_url`. Vacia si no se busco nada o si la API no contesto.
     """
     if not query or not query.strip():
         return []
@@ -91,6 +113,17 @@ def buscar_observaciones_san_carlos(
 ) -> tuple:
     """
     Recupera observaciones reales georreferenciadas dentro de San Carlos, Antioquia.
+
+    El recorte es por caja de coordenadas (`SAN_CARLOS_BOUNDS`), no por el
+    identificador de lugar de iNaturalist: la caja se comprueba contra la misma
+    area de estudio que usa el resto del proyecto.
+
+    Args:
+        termino: Texto libre para acotar la busqueda. Vacio trae las
+            observaciones mejor valoradas del municipio.
+        solo_lepidopteros: Si es True se restringe al taxon Lepidoptera; con
+            False entra cualquier grupo, que sirve para contexto.
+        limite: Cuantas observaciones devolver como maximo.
 
     Returns:
         Tupla (total_hallados, lista_de_observaciones)
@@ -139,6 +172,22 @@ def consultar_resumen(termino: str = "", solo_san_carlos: bool = True) -> str:
     """
     Devuelve un texto formateado con hallazgos de iNaturalist para que el Agente
     lo integre en su apartado de Bases y elabore la respuesta.
+
+    Si en San Carlos no hay registro del termino, se mira Antioquia y se dice
+    que es contexto regional: la ausencia local es un dato, y callarla haria
+    pasar por local un registro que no lo es.
+
+    Args:
+        termino: Especie, genero o nombre comun a consultar. Vacio trae el
+            panorama del municipio.
+        solo_san_carlos: No se lee dentro de la funcion. El recorte a San
+            Carlos siempre se aplica, y la ampliacion a Antioquia solo ocurre
+            cuando no hay registro local. Se mantiene en la firma porque
+            `agent/tools.py` lo pasa explicitamente.
+
+    Returns:
+        Texto ya formateado, con la linea `Fuente:` por delante, listo para
+        entrar en el apartado de Bases de la respuesta.
     """
     termino = (termino or "").strip()
     total_obs, observaciones = buscar_observaciones_san_carlos(

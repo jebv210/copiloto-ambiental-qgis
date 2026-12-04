@@ -121,13 +121,36 @@ class ClienteMudo:
     """Qdrant de mentira: esta prueba mide el coste, no el guardado."""
 
     def __init__(self):
+        """
+        Arranca el contador de puntos guardados.
+
+        Returns:
+            None.
+        """
         self.guardados = 0
 
     def delete(self, **_kw):
-        """Acepta el borrado previo de las fichas viejas."""
+        """
+        Acepta el borrado previo de las fichas viejas.
+
+        Args:
+            _kw: Lo que mande quien llame. Se ignora.
+
+        Returns:
+            None.
+        """
 
     def upsert(self, **kw):
-        """Cuenta los puntos que se habrian guardado."""
+        """
+        Cuenta los puntos que se habrian guardado.
+
+        Args:
+            kw: Argumentos del upsert de Qdrant. Solo se lee `points`, para
+                sumar cuantas fichas habria costado el documento.
+
+        Returns:
+            None. Suma al contador.
+        """
         self.guardados += len(kw.get("points") or [])
 
 
@@ -147,6 +170,18 @@ def medir_indexacion(ruta: str, nombre: str) -> dict:
     gasto = {"n": 0}
 
     def contar(textos, *_a, **_k):
+        """
+        Sustituye a `embeber` contando los textos en vez de llamar al modelo.
+
+        Args:
+            textos: Fragmentos que se habrian embebido. Se cuentan.
+            _a: Resto de posicionales, que se ignoran.
+            _k: Argumentos por nombre, que se ignoran.
+
+        Returns:
+            Un vector de 768 ceros por texto. Esta prueba mide lo que costaria
+            indexar un archivo pesado, no si lo indexado se busca bien.
+        """
         gasto["n"] += len(textos)
         return [[0.0] * 768 for _ in textos]
 

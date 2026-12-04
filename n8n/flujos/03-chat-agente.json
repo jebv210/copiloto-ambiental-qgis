@@ -94,7 +94,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({pregunta: $('Pregunta del sistema').item.json.body.pregunta,respuesta: $json.respuesta || '',session_id: $json.session_id || 'default',tipo: 'intercambio'}) }}",
         "options": {
-          "timeout": 60000,
+          "timeout": 120000,
           "response": {
             "response": {
               "neverError": true
@@ -102,6 +102,7 @@
           }
         }
       },
+      "onError": "continueRegularOutput",
       "id": "guardar-qdrant",
       "name": "Guardar en Qdrant",
       "type": "n8n-nodes-base.httpRequest",

@@ -108,7 +108,13 @@ class DriveFalso:
         self.descargas = []
 
     def files(self):
-        """Devuelve el propio objeto, que hace de coleccion de archivos."""
+        """
+        Devuelve el propio objeto, que hace de coleccion de archivos.
+
+        Returns:
+            `self`, para que la cadena `servicio.files().list(...)` funcione
+            igual que con el cliente de verdad de Drive.
+        """
         return self
 
     def list(self, q="", fields="", pageSize=200, pageToken=None, **extra):
@@ -343,7 +349,21 @@ try:
     _fuente.carpeta_temporal = lambda: os.path.join(_banco, "_bajada")
 
     def _descargar_falso(servicio, archivo_id, ruta, exportar_como=""):
-        """Copia del arbol en vez de bajar de la red."""
+        """
+        Copia del arbol en vez de bajar de la red.
+
+        Args:
+            servicio: El Drive falso. No se usa; esta para que la firma
+                coincida con la de `FuenteDrive._descargar`.
+            archivo_id: Identificador del archivo, que se anota para comprobar
+                despues que no se bajo nada dos veces.
+            ruta: Destino local.
+            exportar_como: mimeType de exportacion para los nativos de Google.
+                Se anota aparte.
+
+        Returns:
+            None. Escribe el archivo.
+        """
         _drive.descargas.append(archivo_id)
         if exportar_como:
             _drive.exportaciones.append((archivo_id, exportar_como))
@@ -357,7 +377,23 @@ try:
     _fuente._descargar = _descargar_falso
 
     def _asomarse_falso(servicio, archivo_id, ruta, cuantos_bytes=2 << 20):
-        """Trae solo el principio, como hace la descarga parcial de verdad."""
+        """
+        Trae solo el principio, como hace la descarga parcial de verdad.
+
+        Asi se comprueba que un archivo de cientos de megas se puede pesar y
+        descartar sin bajarlo entero.
+
+        Args:
+            servicio: El Drive falso. No se usa.
+            archivo_id: Identificador del archivo.
+            ruta: Destino local del trozo.
+            cuantos_bytes: Cuanto se trae. Por defecto dos megas, el mismo
+                asomo que hace la fuente de verdad.
+
+        Returns:
+            True si se escribio el trozo, False si el archivo no estaba o no se
+            pudo leer.
+        """
         entrada = _drive.entrada(archivo_id) or {}
         try:
             if "origen" in entrada:
@@ -406,6 +442,19 @@ try:
     _gasto = {"n": 0}
 
     def _contar(textos, *_a, **_k):
+        """
+        Sustituye a `embeber` contando los textos en vez de llamar al modelo.
+
+        Args:
+            textos: Fragmentos que se habrian embebido. Se cuentan.
+            _a: Resto de posicionales, que se ignoran.
+            _k: Argumentos por nombre, que se ignoran.
+
+        Returns:
+            Un vector de 768 ceros por texto, que es la forma que espera quien
+            llama. No sirven para buscar, y no hace falta: aqui se mide cuanta
+            cuota se habria gastado, no la calidad de la busqueda.
+        """
         _gasto["n"] += len(textos)
         return [[0.0] * 768 for _ in textos]
 
@@ -417,6 +466,13 @@ try:
         Aqui no se esta midiendo si el modelo lee bien -- eso lo hace
         `probar_imagenes.py` con llamadas de verdad -- sino que la foto
         recorre el camino y deja rastro.
+
+        Args:
+            ruta: Documento a leer.
+
+        Returns:
+            Una transcripcion fija si la ruta es de imagen; para todo lo demas,
+            lo que devuelva el lector de verdad.
         """
         if os.path.splitext(ruta)[1].lower() in _cp.TIPOS_IMAGEN:
             return [(1, "FICHA DE CAMPO 042. Vereda El Jordan. Quebrada "
@@ -428,11 +484,35 @@ try:
         return _leer_real(ruta)
 
     class _Mudo:
+        """
+        Qdrant de pega que acepta todo y no guarda nada.
+
+        Deja que la indexacion recorra su camino completo sin necesidad de
+        tener Qdrant levantado, que es lo que permite pasar esta bateria en
+        Windows.
+        """
+
         def delete(self, **_kw):
-            """Acepta el borrado previo de las fichas viejas."""
+            """
+            Acepta el borrado previo de las fichas viejas.
+
+            Args:
+                _kw: Lo que mande quien llame. Se ignora.
+
+            Returns:
+                None.
+            """
 
         def upsert(self, **_kw):
-            """Acepta el guardado."""
+            """
+            Acepta el guardado.
+
+            Args:
+                _kw: Lo que mande quien llame, puntos incluidos. Se ignora.
+
+            Returns:
+                None.
+            """
 
     _vc.embeber = _contar
     _cp.leer_documento = _leer_sin_modelo

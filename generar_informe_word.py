@@ -13,12 +13,36 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 def set_cell_background(cell, fill_hex):
-    """Establece el color de fondo de una celda."""
+    """
+    Establece el color de fondo de una celda.
+
+    python-docx no expone el sombreado, asi que se inyecta el elemento `w:shd`
+    en el XML de la celda.
+
+    Args:
+        cell: Celda de la tabla (`docx.table._Cell`).
+        fill_hex: Color en hexadecimal de seis cifras, sin `#`.
+
+    Returns:
+        None. Modifica la celda.
+    """
     tcPr = cell._tc.get_or_add_tcPr()
     tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
 
 def set_cell_margins(cell, top=100, bottom=100, left=150, right=150):
-    """Establece margenes internos (padding) en dxa."""
+    """
+    Establece margenes internos (padding) en dxa.
+
+    Args:
+        cell: Celda de la tabla.
+        top: Margen superior en dxa (1 dxa = 1/20 de punto).
+        bottom: Margen inferior en dxa.
+        left: Margen izquierdo en dxa.
+        right: Margen derecho en dxa.
+
+    Returns:
+        None. Modifica la celda.
+    """
     tcPr = cell._tc.get_or_add_tcPr()
     tcMar = parse_xml(
         f'<w:tcMar {nsdecls("w")}>'
@@ -31,7 +55,21 @@ def set_cell_margins(cell, top=100, bottom=100, left=150, right=150):
     tcPr.append(tcMar)
 
 def set_callout_box(cell, fill_hex="F0F4F8", border_hex="1B365D"):
-    """Da formato de caja destacada con borde izquierdo a una celda."""
+    """
+    Da formato de caja destacada con borde izquierdo a una celda.
+
+    Se monta sobre una tabla de una sola celda porque Word no tiene cajas de
+    texto que fluyan con el documento: la tabla si lo hace.
+
+    Args:
+        cell: Celda que hara de caja.
+        fill_hex: Color de fondo en hexadecimal, sin `#`.
+        border_hex: Color de la banda izquierda, que es el unico borde que se
+            dibuja.
+
+    Returns:
+        None. Modifica la celda.
+    """
     set_cell_background(cell, fill_hex)
     set_cell_margins(cell, top=140, bottom=140, left=180, right=180)
     tcPr = cell._tc.get_or_add_tcPr()
@@ -46,13 +84,36 @@ def set_callout_box(cell, fill_hex="F0F4F8", border_hex="1B365D"):
     tcPr.append(borders)
 
 def format_row(row, fill_hex, is_header=False):
-    """Aplica formato a una fila de tabla."""
+    """
+    Aplica formato a una fila de tabla.
+
+    Args:
+        row: Fila de la tabla.
+        fill_hex: Color de fondo en hexadecimal, sin `#`.
+        is_header: Se acepta para que quien llame pueda distinguir la cabecera,
+            pero el formato que se aplica aqui es el mismo: la negrita y el
+            color del texto de la cabecera se ponen fuera, sobre los runs.
+
+    Returns:
+        None. Modifica la fila.
+    """
     for cell in row.cells:
         set_cell_background(cell, fill_hex)
         set_cell_margins(cell, top=120, bottom=120, left=140, right=140)
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
 def create_report():
+    """
+    Genera el informe tecnico de arquitectura, orquestacion y memoria hibrida.
+
+    Monta el documento entero -- portada, ocho secciones, tablas, cajas
+    destacadas y figuras -- y lo guarda en `documentos/`. El texto de las
+    secciones esta escrito aqui: es un informe de entrega concreto, no una
+    plantilla que se rellene con datos del corpus.
+
+    Returns:
+        None. Guarda el .docx e imprime la ruta.
+    """
     doc = docx.Document()
 
     # Configurar margenes de pagina
@@ -138,6 +199,15 @@ def create_report():
     # FUNCIONES HELPER PARA ENCABEZADOS Y SECCIONES
     # --------------------------------------------------------------------------
     def agregar_h1(texto):
+        """
+        Anade un titulo de primer nivel con la tipografia institucional.
+
+        Args:
+            texto: Texto del titulo, con su numeracion si la lleva.
+
+        Returns:
+            El parrafo del titulo, por si hay que seguir ajustandolo.
+        """
         h = doc.add_heading(level=1)
         r = h.add_run(texto)
         r.font.name = 'Calibri'
@@ -149,6 +219,15 @@ def create_report():
         return h
 
     def agregar_h2(texto):
+        """
+        Anade un titulo de segundo nivel con la tipografia institucional.
+
+        Args:
+            texto: Texto del subtitulo.
+
+        Returns:
+            El parrafo del subtitulo.
+        """
         h = doc.add_heading(level=2)
         r = h.add_run(texto)
         r.font.name = 'Calibri'
@@ -160,6 +239,18 @@ def create_report():
         return h
 
     def agregar_callout(titulo, texto, tipo="info"):
+        """
+        Anade una caja destacada con titulo en negrita.
+
+        Args:
+            titulo: Encabezado de la caja.
+            texto: Cuerpo de la caja.
+            tipo: "info" pinta la banda en azul; cualquier otro valor la pinta
+                en verde azulado.
+
+        Returns:
+            None. Escribe en el documento.
+        """
         tbl = doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         cell = tbl.rows[0].cells[0]
@@ -176,6 +267,21 @@ def create_report():
         doc.add_paragraph() # Separador
 
     def agregar_imagen_segura(ruta, ancho=Inches(6.0), pie=""):
+        """
+        Inserta una imagen, o deja constancia escrita si no esta.
+
+        Se llama "segura" porque no levanta cuando falta el archivo: escribe
+        "[Imagen no encontrada en: ...]" en su lugar. Asi el informe se genera
+        completo y en la revision se ve exactamente que figura falta.
+
+        Args:
+            ruta: Ruta del archivo de imagen.
+            ancho: Ancho con el que se inserta, en unidades de python-docx.
+            pie: Pie de figura opcional, que se escribe en cursiva debajo.
+
+        Returns:
+            None. Escribe en el documento.
+        """
         if os.path.exists(ruta):
             p = doc.add_paragraph()
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER

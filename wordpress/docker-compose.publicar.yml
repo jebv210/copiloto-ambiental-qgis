@@ -1,0 +1,43 @@
+# Publicar el agente sin alquilar un servidor.
+# ==============================================================================
+#
+# Este archivo NO sustituye a docker-compose.yml: se suma a el. Se levanta con
+#
+#   docker compose -f docker-compose.yml -f wordpress/docker-compose.publicar.yml up -d portero tunel
+#
+# y se apaga con `docker compose ... down portero tunel`, sin tocar el resto.
+#
+# Anade dos servicios:
+#
+#   portero -> Caddy. Filtra: solo pasan las tres rutas del chat. Escucha en la
+#              red interna, no publica ningun puerto en el equipo.
+#   tunel   -> cloudflared. Le da al portero una direccion https publica, sin
+#              abrir puertos en el router ni contratar nada.
+#
+# LO QUE ESTO NO ES
+# -----------------
+# Un tunel rapido da una direccion que CAMBIA en cada arranque y vive mientras
+# el equipo este encendido. Sirve para ensenar el sistema y para trabajar; no
+# para un sitio que tenga que estar disponible. Para eso hace falta un servidor
+# de verdad: ver wordpress/LEEME.md.
+
+services:
+
+  portero:
+    image: caddy:2.8-alpine
+    container_name: copiloto-portero
+    restart: unless-stopped
+    volumes:
+      - ./wordpress/Caddyfile.publicar:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - api
+
+  tunel:
+    image: cloudflare/cloudflared:latest
+    container_name: copiloto-tunel
+    restart: unless-stopped
+    # --no-autoupdate: sin esto el contenedor intenta actualizarse y se
+    # reinicia solo, lo que cambia la direccion publica sin avisar.
+    command: tunnel --no-autoupdate --url http://portero:80
+    depends_on:
+      - portero

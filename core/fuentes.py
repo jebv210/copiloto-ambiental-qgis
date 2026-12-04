@@ -396,6 +396,11 @@ class FuenteDrive:
         """
         Descarga el documento a disco si aun no existe en la carpeta local.
 
+        Args:
+            doc: Ficha del documento, tal como la devuelve `documentos()`. De
+                ella se usan `ruta`, `id` y el mimeType para saber si hay que
+                exportarlo.
+
         Returns:
             Ruta absoluta del archivo descargado, o vacia si fallo.
         """
@@ -582,6 +587,11 @@ class FuenteDrive:
     def documentos(self, descargar: bool = True) -> list:
         """
         Lista los documentos de la carpeta compartida y los deja en disco.
+
+        Args:
+            descargar: Si es False solo se levanta el inventario, sin bajar
+                nada; es el modo que usan los recuentos de la interfaz. Con
+                True se bajan los archivos que cambiaron.
 
         Recorre tambien las subcarpetas, y usa el nombre de la subcarpeta de
         primer nivel como categoria, igual que hace la fuente local: asi las
@@ -1251,6 +1261,12 @@ class FuenteDrive:
             ruta: Destino local.
             exportar_como: mimeType al que convertirlo, para los
                 nativos de Google. Vacio para un archivo normal.
+
+        Raises:
+            Exception: Se vuelve a levantar cualquier fallo de la bajada, pero
+                solo despues de borrar el temporal a medias. Un archivo
+                truncado en disco es peor que no tenerlo: el indexador lo
+                tomaria por bueno.
         """
         from googleapiclient.http import MediaIoBaseDownload
 
@@ -1526,6 +1542,11 @@ def estado(refrescar: bool = False) -> dict:
 
     Sirve para el diagnostico de la interfaz y para el endpoint que consulta
     n8n antes de lanzar una sincronizacion.
+
+    Args:
+        refrescar: Si es True, olvida el recuento guardado y vuelve a
+            preguntarle a la fuente. Por defecto se contesta con lo guardado,
+            que vale un cuarto de hora.
 
     Returns:
         Diccionario con `fuente`, `listo`, `motivo` y `documentos`.

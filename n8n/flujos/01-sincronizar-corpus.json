@@ -31,9 +31,9 @@
         "url": "={{ $env.COPILOTO_API }}/corpus/sincronizar",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\"forzar\": false, \"origen\": \"cron de las 2 de la mañana\"}",
+        "jsonBody": "={{ JSON.stringify({ \"forzar\": Boolean($json.body && $json.body.forzar), \"origen\": ($json.body && $json.body.origen) || \"cron de las 2 de la mañana\" }) }}",
         "options": {
-          "timeout": 20000,
+          "timeout": 30000,
           "response": {
             "response": {
               "neverError": true,
@@ -71,9 +71,14 @@
     },
     {
       "parameters": {
-        "url": "={{ $env.COPILOTO_API }}/corpus/estado",
+        "url": "={{ $env.COPILOTO_API }}/corpus/sincronizacion",
         "options": {
-          "timeout": 20000
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
         }
       },
       "id": "consultar-estado",
@@ -84,7 +89,7 @@
         20,
         300
       ],
-      "notes": "GET /corpus/estado. Solo LEE: no escribe nada en Qdrant.",
+      "notes": "GET /corpus/sincronizacion. Consulta ligera en memoria sin sobrecargar Drive.",
       "notesInFlow": false
     },
     {
@@ -98,7 +103,7 @@
           "conditions": [
             {
               "id": "sigue-corriendo",
-              "leftValue": "={{ $json.sincronizacion.ejecutando }}",
+              "leftValue": "={{ Boolean($json.ejecutando) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -120,6 +125,29 @@
         300
       ],
       "notes": "Si la API dice que sigue trabajando, vuelve a esperar. Si no, pasa al resumen.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.COPILOTO_API }}/corpus/estado",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "obtener-estado-final",
+      "name": "Obtener estado final",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        350,
+        420
+      ],
+      "notes": "GET /corpus/estado. Una sola consulta al finalizar para obtener métricas completas.",
       "notesInFlow": false
     },
     {
@@ -211,7 +239,7 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "sincronizar-ahora",
-        "responseMode": "lastNode",
+        "responseMode": "onReceived",
         "options": {}
       },
       "id": "disparo-manual",
@@ -281,6 +309,17 @@
             "index": 0
           }
         ],
+        [
+          {
+            "node": "Obtener estado final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener estado final": {
+      "main": [
         [
           {
             "node": "Resumir resultado",

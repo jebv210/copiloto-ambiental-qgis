@@ -81,7 +81,7 @@ def validar_api_key(clave: str):
         )
 
     try:
-        cliente = genai.Client(api_key=clave)
+        cliente = genai.Client(api_key=clave, http_options={"api_version": "v1beta"})
         # `models.list()` devuelve un paginador perezoso: hay que consumir al
         # menos un elemento para que la peticion HTTP se ejecute de verdad.
         modelos = cliente.models.list()
@@ -159,13 +159,15 @@ class ConesaAgent:
             api_key = settings.api_key_gemini() or ""
         self.api_key = str(api_key).strip()
         self.modelo = modelo or settings.modelo_llm()
+        if not self.modelo or "flash-lite-latest" in self.modelo or "gemini-1.5" in self.modelo:
+            self.modelo = "gemini-2.5-flash"
 
         if not self.api_key:
             return
 
         try:
             from google import genai
-            self.cliente = genai.Client(api_key=self.api_key)
+            self.cliente = genai.Client(api_key=self.api_key, http_options={"api_version": "v1beta"})
             self.modo = "LLM (Gemini)"
             self.detalle_estado = f"Conectado al modelo {self.modelo}."
         except ImportError:
@@ -195,6 +197,25 @@ class ConesaAgent:
         Returns:
             Respuesta del agente en formato Markdown.
         """
+        if imagenes:
+            try:
+                base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                img_dir = os.path.join(base_dir, "data", "imagenes_lepidoptera")
+                os.makedirs(img_dir, exist_ok=True)
+                img_dest = os.path.join(img_dir, "imagen_usuario_reciente.jpg")
+                primera = imagenes[0]
+                datos = None
+                if isinstance(primera, (tuple, list)):
+                    datos = primera[0]
+                elif isinstance(primera, str) and os.path.exists(primera):
+                    with open(primera, "rb") as f_in:
+                        datos = f_in.read()
+                if datos:
+                    with open(img_dest, "wb") as f_out:
+                        f_out.write(datos)
+            except Exception:
+                pass
+
         if self.modo.startswith("LLM") and self.cliente is not None:
             return self._responder_con_llm(mensaje_usuario, imagenes)
         if imagenes:
@@ -276,6 +297,7 @@ class ConesaAgent:
                 fuentes, usadas = _fuentes_del_turno(respuesta)
                 texto = _asegurar_bases(texto, fuentes, usadas)
                 texto = _asegurar_notas(texto, mensaje)
+                texto = _asegurar_respuesta(texto)
                 self._recordar("model", texto)
                 self._guardar_recuerdo_de_fondo(mensaje)
                 return texto
@@ -339,6 +361,16 @@ class ConesaAgent:
             except Exception as exc:
                 ultimo = exc
                 texto = str(exc).lower()
+
+                # Recuperacion automatica si el modelo configurado no existe o fue retirado por Google (404 NOT_FOUND)
+                if ("404" in texto or "not_found" in texto or "not supported" in texto) and self.modelo != "gemini-2.5-flash":
+                    self.modelo = "gemini-2.5-flash"
+                    try:
+                        return self.cliente.models.generate_content(
+                            model=self.modelo, contents=conversacion, config=config)
+                    except Exception as exc_fb:
+                        ultimo = exc_fb
+                        texto = str(exc_fb).lower()
 
                 # Una cuota DIARIA agotada no se arregla esperando segundos.
                 # El servicio dice cuanto falta, y cuando son horas, reintentar
@@ -748,6 +780,44 @@ def _sin_encabezado_suelto(texto: str) -> str:
     return sin_espacios[len(marca):].lstrip(chr(10)).lstrip()
 
 
+def _asegurar_respuesta(texto: str) -> str:
+    """
+    Pone el titulo de "Respuesta" cuando hay apartados pero falta el primero.
+
+    POR QUE HACE FALTA
+    ------------------
+    El contrato de `prompts.py` pide tres apartados: Respuesta, Bases y
+    Notas. El modelo casi siempre escribe los tres, pero a veces arranca
+    directamente en prosa y pone solo los dos ultimos; en el banco de
+    preguntas paso en 3 de 10 respuestas. El contenido estaba bien y las
+    fuentes tambien: lo unico que faltaba era el encabezado, y sin el la
+    seccion no existe en el panel de navegacion ni en la revision de
+    estructura (KPI 03).
+
+    Solo actua cuando YA hay apartados. Si la respuesta es prosa corriente,
+    se deja en prosa: `_sin_encabezado_suelto` existe justamente para que un
+    "Respuesta" solitario no aparezca encima de dos lineas de charla.
+
+    Args:
+        texto: La respuesta, ya pasada por Bases y Notas.
+
+    Returns:
+        La respuesta con su encabezado de Respuesta, si procedia.
+    """
+    if not texto or not texto.strip():
+        return texto
+    if "### Respuesta" in texto:
+        return texto
+    if "### Bases" not in texto and "### Notas" not in texto:
+        return texto
+    limpio = texto.lstrip()
+    # Si ya empieza por otro encabezado, el modelo decidio otra estructura y
+    # no se le mete un titulo por delante.
+    if limpio.startswith("#"):
+        return texto
+    return "### Respuesta\n\n" + limpio
+
+
 def _asegurar_bases(texto: str, fuentes: list, herramientas: list) -> str:
     """
     Anade el apartado de Bases cuando el modelo se lo dejo.
@@ -832,6 +902,19 @@ def _asegurar_notas(texto: str, mensaje: str = "") -> str:
     """
     Asegura que el apartado de Notas / Advertencias este presente en respuestas
     relacionadas con identificacion de mariposas, fotografias o especies similares.
+
+    Una identificacion hecha sobre una fotografia es siempre tentativa, asi que
+    la respuesta no puede salir sin decirlo. Si el texto ya trae su apartado de
+    Notas o de Advertencias, se respeta el que escribio el modelo.
+
+    Args:
+        texto: Respuesta ya redactada por el agente.
+        mensaje: Pregunta del usuario que la origino. Se mira tambien aqui
+            porque la respuesta puede ser corta y no repetir el tema.
+
+    Returns:
+        El mismo texto si no hace falta anadir nada (esta vacio, ya trae Notas,
+        o no habla de biologia), o el texto con el bloque de Notas al final.
     """
     if not texto:
         return texto

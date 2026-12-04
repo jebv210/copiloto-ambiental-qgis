@@ -31,7 +31,19 @@ OMITIDAS = 0
 
 
 def comprobar(titulo, condicion, detalle=""):
-    """Registra el resultado de una comprobacion."""
+    """
+    Registra el resultado de una comprobacion.
+
+    Args:
+        titulo: Nombre de la comprobacion, tal como sale en el listado.
+        condicion: Lo que se esperaba. Verdadero suma un acierto; falso anota
+            un fallo.
+        detalle: Lo que se observo de verdad. Se imprime en los dos casos,
+            porque un acierto sin el dato no deja comprobar nada a mano.
+
+    Returns:
+        None. Escribe en los contadores del modulo e imprime la linea.
+    """
     global ACIERTOS
     if condicion:
         ACIERTOS += 1
@@ -42,7 +54,21 @@ def comprobar(titulo, condicion, detalle=""):
 
 
 def omitir(titulo, motivo):
-    """Deja constancia de lo que no se pudo comprobar."""
+    """
+    Deja constancia de lo que no se pudo comprobar.
+
+    Una prueba omitida no es una prueba aprobada: se cuenta aparte para que el
+    resumen final no haga pasar por verde lo que nunca se llego a ejecutar
+    (sin clave, sin servicio levantado, sin cuota).
+
+    Args:
+        titulo: Nombre de la comprobacion que se salta.
+        motivo: Por que se salta. Es lo que se lee para decidir si hay que
+            levantar algo y volver a pasarla.
+
+    Returns:
+        None. Imprime la linea.
+    """
     global OMITIDAS
     OMITIDAS += 1
     print(f"  [--- ] {titulo}: omitido ({motivo})")

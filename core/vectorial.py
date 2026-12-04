@@ -423,6 +423,26 @@ def _clave_cache(texto: str, tarea: str) -> str:
     return hashlib.sha1(crudo.encode("utf-8")).hexdigest()
 
 
+_REGULADOR_GLOBAL = None
+
+
+def _obtener_regulador() -> _Regulador:
+    """
+    Devuelve la instancia unica del regulador de peticiones.
+
+    Tiene que ser una sola para todo el proceso: la cuota de Gemini se cuenta
+    por minuto y por cuenta, no por documento. Si cada documento montara su
+    propio regulador, cada uno creeria tener la ventana entera para el.
+
+    Returns:
+        El `_Regulador` compartido, creandolo la primera vez.
+    """
+    global _REGULADOR_GLOBAL
+    if _REGULADOR_GLOBAL is None:
+        _REGULADOR_GLOBAL = _Regulador()
+    return _REGULADOR_GLOBAL
+
+
 def embeber(textos: list, tarea: str = "RETRIEVAL_DOCUMENT",
             progreso=None, reintentar: bool = True,
             permitir_huecos: bool = False) -> list:
@@ -439,6 +459,9 @@ def embeber(textos: list, tarea: str = "RETRIEVAL_DOCUMENT",
             No es cosmetico: el modelo coloca la pregunta y el documento en
             espacios distintos, y acertar aqui mejora lo que se recupera.
         progreso: Callback opcional `f(hechos, total)`.
+        reintentar: Si es True se espera y se vuelve a pedir el lote cuando la
+            API contesta 429. Con False se levanta en el primer rechazo, que es
+            lo que quieren las pruebas y las medidas de cuota.
         permitir_huecos: Si True, devuelve `None` en los fragmentos que no se
             pudieron vectorizar en vez de levantar. Quien llama se queda con
             lo que si hay y TIENE QUE declarar lo que falta. Ver el motivo en
@@ -492,17 +515,19 @@ def embeber(textos: list, tarea: str = "RETRIEVAL_DOCUMENT",
     pendientes = list(unicos.keys())
 
     cliente = _cliente_gemini() if pendientes else None
-    regulador = _Regulador()
+    regulador = _obtener_regulador()
     tamano = settings.lote_embeddings()
     hechos = len(textos) - len(faltan)
 
     for inicio in range(0, len(pendientes), tamano):
         lote = pendientes[inicio:inicio + tamano]
-        regulador.reservar(_tokens_de(lote))
-        # Si hoy ya no queda cuota, no se vuelve a preguntar: cada intento
-        # cuesta mas de dos minutos de espera para acabar en el mismo sitio.
+
+        # Si hoy ya no queda cuota diaria, no se vuelve a preguntar
         if permitir_huecos and _CUOTA["seguidos"] >= LOTES_PARA_RENDIRSE:
-            continue
+            break
+
+        regulador.reservar(_tokens_de(lote))
+
         try:
             vectores = _embeber_lote(cliente, lote, config,
                                      reintentar=reintentar)
@@ -513,6 +538,19 @@ def embeber(textos: list, tarea: str = "RETRIEVAL_DOCUMENT",
             # el error sube como siempre.
             if _es_de_cuota(exc):
                 _CUOTA["seguidos"] += 1
+                # Si choco con la cuota por ventana por minuto (RPM/TPM),
+                # esperamos 60s para que la ventana se limpie antes de rendirnos
+                if _CUOTA["seguidos"] < LOTES_PARA_RENDIRSE:
+                    time.sleep(60.0)
+                    try:
+                        vectores = _embeber_lote(cliente, lote, config, reintentar=reintentar)
+                        _CUOTA["seguidos"] = 0
+                    except Exception:
+                        pass
+            if _CUOTA["seguidos"] >= LOTES_PARA_RENDIRSE:
+                if not permitir_huecos:
+                    raise
+                break
             if not permitir_huecos:
                 raise
             continue
@@ -1254,12 +1292,30 @@ def _vigilar_la_carpeta():
         return None, parar, registro
 
     def _cuantos_hay():
+        """
+        Cuenta los archivos que hay ahora mismo bajo la carpeta vigilada.
+
+        Returns:
+            Numero de archivos, subcarpetas incluidas. Cero si la carpeta no se
+            puede recorrer: vigilar es util, no imprescindible, y un fallo aqui
+            no puede costar el estudio.
+        """
         try:
             return sum(len(a) for _, _, a in os.walk(carpeta))
         except OSError:
             return 0
 
     def _mirar():
+        """
+        Bucle del vigilante: compara el recuento con el de la vuelta anterior.
+
+        Corre en su propio hilo hasta que alguien levanta `parar`. Anota en el
+        registro el maximo visto y toda caida brusca, que es como se descubre
+        que algo esta borrando los archivos descargados mientras se indexan.
+
+        Returns:
+            None. Escribe en el registro del ambito exterior.
+        """
         anterior = _cuantos_hay()
         while not parar.wait(SEGUNDOS_ENTRE_VIGILANCIAS):
             ahora = _cuantos_hay()
@@ -1494,6 +1550,11 @@ def _indexar_todo(forzar: bool = False, progreso=None) -> dict:
         forzar: True reindexa todo aunque nada haya cambiado.
         progreso: Callback opcional `f(mensaje, fraccion)`.
 
+    Raises:
+        RuntimeError: Si la fuente documental no esta lista. Se corta aqui
+            antes de tocar el indice: seguir con una fuente caida borraria del
+            indice todo lo que no se puede ver en ese momento.
+
     Returns:
         Diccionario con `nuevos`, `actualizados`, `sin_cambios`, `borrados`,
         `fichas` y `segundos`.
@@ -1522,6 +1583,21 @@ def _indexar_todo(forzar: bool = False, progreso=None) -> dict:
 
     # Priorizar carpetas de Google Drive segun arquitectura del agente
     def _prioridad_cat(doc):
+        """
+        Da el turno de indexado segun la carpeta de la que viene el documento.
+
+        Primero entran los documentos del agente y los catalogos de mariposas,
+        que son los que se citan en casi toda respuesta; lo de negocio y
+        artesanias va al final. Importa porque la cuota diaria puede acabarse
+        a mitad de la indexacion: lo que quede fuera conviene que sea lo menos
+        consultado.
+
+        Args:
+            doc: Ficha del documento, de la que se lee `categoria`.
+
+        Returns:
+            Numero de prioridad, de 1 (primero) a 9 (ultimo).
+        """
         cat = str(doc.get("categoria", "")).lower()
         if "agente" in cat or "documentos de agente" in cat: return 1
         if "catalago" in cat or "catalogo" in cat or "monitoreo" in cat or "mariposa" in cat: return 2
@@ -1585,6 +1661,12 @@ def _indexar_todo(forzar: bool = False, progreso=None) -> dict:
 
     # --- Documentos nuevos o modificados --------------------------------------
     for n, doc in enumerate(pendientes, start=1):
+        if _CUOTA["seguidos"] >= LOTES_PARA_RENDIRSE:
+            resumen["cuota_agotada"] = True
+            if progreso:
+                progreso(f"Pausado en [{n}/{len(pendientes)}]: cuota diaria de Gemini alcanzada. Lo indexado quedó guardado.", resumen.get("_fraccion", 1.0))
+            break
+
         resumen["_fraccion"] = n / max(len(pendientes), 1)
         puesto = f"[{n}/{len(pendientes)}]"
         if progreso:
@@ -1963,6 +2045,19 @@ def _indexar_documento(cliente, nombre: str, doc: dict, resumen: dict,
     # avisar por dentro, la indexacion parecia colgada ocho minutos seguidos
     # sobre el mismo nombre. Se informa ficha a ficha.
     def _dentro(hechas, total):
+        """
+        Avisa del avance dentro de un mismo documento.
+
+        El documento mas grande del corpus da miles de fichas: sin esto la
+        indexacion parecia colgada ocho minutos sobre el mismo nombre.
+
+        Args:
+            hechas: Fichas ya embebidas de este documento.
+            total: Fichas que tiene el documento.
+
+        Returns:
+            None. Llama al callback de progreso si lo hay.
+        """
         if progreso:
             progreso(f"{puesto} {doc['nombre'][:42]} — {hechas}/{total} fichas",
                      resumen.get("_fraccion", 0.0))
@@ -1994,6 +2089,11 @@ def _indexar_documento(cliente, nombre: str, doc: dict, resumen: dict,
             progreso(f"{puesto} {doc['nombre'][:42]} — entra con "
                      f"{len(fichas)} fichas; {_sin_vector} se quedaron sin "
                      f"vector (cuota)", resumen.get("_fraccion", 0.0))
+
+    if not fichas:
+        # Si ninguna ficha obtuvo vector (por ejemplo corte de cuota), NO borramos
+        # los puntos que ya tenia este documento en el indice.
+        return
 
     _clave = clave_de_documento(doc)
 
@@ -2462,6 +2562,20 @@ def detectar_carpetas_relevantes(texto: str) -> list:
     """
     Identifica de forma inteligente las carpetas de Google Drive mas pertinentes
     segun las palabras clave y la intencion de la consulta o tarea.
+
+    Es lo que permite que una pregunta sobre plantas hospederas no se responda
+    con la carpeta de exportacion. El mapa de palabras a carpetas esta en
+    `MAPA_CARPETAS_TAREA`, y los nombres que devuelve son los de las carpetas
+    reales de Drive: si en Drive se renombra una carpeta, hay que renombrarla
+    ahi tambien.
+
+    Args:
+        texto: Pregunta o tarea en lenguaje natural.
+
+    Returns:
+        Lista de nombres de carpeta, sin repetidos y en el orden del mapa.
+        Vacia si el texto esta vacio o no toca ninguna palabra conocida, caso
+        en el que quien llama debe buscar sin filtro.
     """
     if not texto:
         return []

@@ -590,6 +590,39 @@ def _limpiar_marca(texto: str, marca: str) -> str:
     return limpio.rstrip()
 
 
+def _pintar_con_documento_word(texto: str, orden: int) -> None:
+    """
+    Muestra el mensaje y ofrece el documento Word generado para descarga directa.
+
+    Args:
+        texto: Respuesta del agente, con la marca interna que avisa de que hay
+            un Word esperando. La marca se quita antes de pintarla.
+        orden: Posicion del mensaje en la conversacion. Da una clave distinta a
+            cada boton de descarga, que Streamlit necesita para no confundir
+            dos botones iguales de dos turnos distintos.
+
+    Returns:
+        None. Escribe en la pagina.
+    """
+    from agent.tools import MARCA_DOCUMENTO_WORD
+
+    st.write(_limpiar_marca(texto, MARCA_DOCUMENTO_WORD))
+
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "data", "entregas", "Informe_Tecnico_Lepidoptera.docx")
+    if not os.path.exists(ruta):
+        st.warning("El documento Word se describio pero no esta en disco. Vuelve a pedirlo.")
+        return
+    with open(ruta, "rb") as f:
+        st.download_button(
+            label="📄 Descargar Informe Técnico en Word (.docx)",
+            data=f.read(),
+            file_name="Informe_Tecnico_Lepidoptera.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            key=f"descargar_doc_word_{orden}",
+        )
+
+
 def _pintar_con_paquete(texto: str, orden: int) -> None:
     """
     Muestra el mensaje y ofrece el paquete de QGIS que el agente armo.
@@ -664,7 +697,11 @@ def _pintar_mensaje(texto: str, orden: int = 0) -> None:
             cada boton tenga una clave distinta: dos botones con la misma
             clave hacen que Streamlit se queje y corte el repintado.
     """
-    from agent.tools import MARCA_PAQUETE_QGIS, MARCA_SCRIPT_QGIS
+    from agent.tools import MARCA_PAQUETE_QGIS, MARCA_SCRIPT_QGIS, MARCA_DOCUMENTO_WORD
+
+    if MARCA_DOCUMENTO_WORD in (texto or ""):
+        _pintar_con_documento_word(texto, orden)
+        return
 
     if MARCA_PAQUETE_QGIS in (texto or ""):
         _pintar_con_paquete(texto, orden)
@@ -815,10 +852,23 @@ def _responder_con_cronometro(pregunta: str, imagenes=None) -> str:
         except Exception as exc:
             salida["aviso_n8n"] = str(exc)[:160]
 
-        # Reserva: si n8n no esta, la conversacion no se interrumpe. Se avisa,
-        # eso si: callarlo haria creer que el flujo esta funcionando.
+        # Reserva: si n8n no esta, la conversacion no se interrumpe y se GUARDA SIEMPRE en Qdrant.
         try:
             salida["texto"] = _agente(clave).responder(pregunta, imagenes)
+            try:
+                import datetime
+                from core import memoria
+                fecha_iso = datetime.datetime.now(
+                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                res_mem = memoria.guardar_recuerdo_detallado(
+                    f"P: {pregunta}\nR: {salida['texto']}",
+                    sesion_id=sesion,
+                    tipo="intercambio"
+                )
+                salida["memoria_guardada"] = res_mem.get("a_salvo", True)
+                salida["memoria_fecha"] = fecha_iso
+            except Exception:
+                salida["memoria_guardada"] = False
         except Exception as exc:
             salida["texto"] = f"Error al consultar el agente: {exc}"
 
@@ -839,12 +889,11 @@ def _responder_con_cronometro(pregunta: str, imagenes=None) -> str:
 
     texto = salida.get("texto", "El agente no devolvió respuesta.")
     if salida.get("aviso_n8n"):
-        # Se responde igual, pero diciendo que el orquestador no intervino: si
-        # n8n esta caido, el intercambio NO se guardo en Qdrant, y eso hay que
-        # verlo en vez de suponerlo.
-        texto += (f"\n\n---\n*El orquestador de n8n no respondió "
-                  f"(`{salida['aviso_n8n']}`), así que esta respuesta vino "
-                  f"del agente directo y **no quedó guardada en Qdrant**.*")
+        if salida.get("memoria_guardada"):
+            texto += (f"\n\n---\n*Guardado en `memoria_usuario` (Qdrant) el "
+                      f"{salida.get('memoria_fecha', '')} · agente directo*")
+        else:
+            texto += (f"\n\n---\n*Respuesta generada por el agente directo.*")
     st.session_state.messages.append({"role": "assistant", "content": texto})
     st.session_state.pregunta_pendiente = None
     return texto
@@ -1110,6 +1159,16 @@ with st.sidebar:
             return f"{titulo} ({fecha})" if fecha else titulo
 
         def _al_cambiar_sesion():
+            """
+            Carga la conversacion elegida en el desplegable de la barra.
+
+            Lo llama Streamlit por `on_change`, asi que no recibe ni devuelve
+            nada: lee la seleccion del estado de sesion y, si de verdad cambio,
+            trae su historial de SQLite y lo deja en pantalla.
+
+            Returns:
+                None. Cambia el estado de sesion.
+            """
             sel = st.session_state.get("selector_sesiones_sb")
             # El desplegable ensena TITULOS y devuelve IDENTIFICADORES. Si lo
             # que vuelve no tiene forma de identificador, algo se cruzo por el
@@ -2687,23 +2746,39 @@ with tab_drive:
     )
 
     if lanzar:
-        # Se dice QUIEN lo lanza. El registro ya guardaba ese dato y el
-        # boton no lo rellenaba nunca, asi que todo estudio hecho a mano
-        # quedaba como "sin identificar" y no habia forma de distinguirlo
-        # del que lanza n8n a su hora.
-        codigo_s, respuesta = _api("/corpus/sincronizar", "POST",
-                                   {"forzar": bool(forzar),
-                                    "origen": "boton de la interfaz"},
-                                   espera=30)
-        if codigo_s == 409:
-            st.warning("Ya hay un estudio en marcha. Abajo verás cómo va.")
-        elif codigo_s != 200:
-            st.error("No se pudo arrancar: {}".format(
-                respuesta.get("detail") or respuesta))
+        # Se intenta disparar a través del webhook de n8n para que la ejecución sea
+        # visible en el lienzo y en el historial de flujos de n8n. Si n8n no está
+        # disponible, se recurre directamente a la API como respaldo.
+        webhook_ok = False
+        n8n_base = os.environ.get("N8N_URL", "http://n8n:5678").rstrip("/")
+        try:
+            import json as _json
+            import urllib.request as _urlreq
+            _req = _urlreq.Request(
+                f"{n8n_base}/webhook/sincronizar-ahora",
+                data=_json.dumps({"forzar": bool(forzar), "origen": "boton de la interfaz"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with _urlreq.urlopen(_req, timeout=5) as _resp:
+                if _resp.status in (200, 201, 204):
+                    webhook_ok = True
+        except Exception:
+            webhook_ok = False
+
+        if not webhook_ok:
+            codigo_s, respuesta = _api("/corpus/sincronizar", "POST",
+                                       {"forzar": bool(forzar),
+                                        "origen": "boton de la interfaz"},
+                                       espera=30)
+            if codigo_s == 409:
+                st.warning("Ya hay un estudio en marcha. Abajo verás cómo va.")
+            elif codigo_s != 200:
+                st.error("No se pudo arrancar: {}".format(
+                    respuesta.get("detail") or respuesta))
+            else:
+                st.rerun()
         else:
-            # Una pasada nueva antes de leer el estado: sin esto, el bloque de
-            # "cómo va" se dibujaba con lo de ANTES de pulsar y parecía que el
-            # botón no hacía nada.
             st.rerun()
 
     codigo_e, estado_api = _api("/corpus/estado", espera=30)

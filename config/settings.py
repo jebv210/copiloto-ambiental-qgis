@@ -557,7 +557,7 @@ def pais_estudio() -> str:
 #: nombre de modelo distinto del que estaba configurado: mientras el .env
 #: existe no se nota, pero el dia que falte el sistema arrancaria pidiendole
 #: a Google un modelo que nadie ha comprobado que exista.
-MODELO_LLM_DEFECTO = "gemini-flash-lite-latest"
+MODELO_LLM_DEFECTO = "gemini-2.5-flash"
 
 
 def modelo_llm() -> str:

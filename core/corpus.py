@@ -1772,7 +1772,7 @@ def cliente_gemini():
         from google import genai
 
         _CLIENTE_GEMINI["clave"] = clave
-        _CLIENTE_GEMINI["cliente"] = genai.Client(api_key=clave)
+        _CLIENTE_GEMINI["cliente"] = genai.Client(api_key=clave, http_options={"api_version": "v1beta"})
     return _CLIENTE_GEMINI["cliente"]
 
 

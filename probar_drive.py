@@ -110,7 +110,13 @@ class DriveFalso:
         self.exportaciones = []
 
     def files(self):
-        """Devuelve el propio objeto, que hace de coleccion de archivos."""
+        """
+        Devuelve el propio objeto, que hace de coleccion de archivos.
+
+        Returns:
+            `self`, para que la cadena `servicio.files().list(...)` funcione
+            igual que con el cliente de verdad de Drive.
+        """
         return self
 
     def list(self, q="", fields="", pageSize=200, pageToken=None, **extra):
@@ -208,7 +214,16 @@ def construir_arbol():
         Tupla `(arbol, cuantos_legibles)`.
     """
     def md5(datos):
-        """Huella del contenido, como la que da Drive."""
+        """
+        Huella del contenido, como la que da Drive.
+
+        Args:
+            datos: Bytes del archivo.
+
+        Returns:
+            El MD5 en hexadecimal, que es lo que Drive publica en
+            `md5Checksum` y con lo que la fuente decide si rebajar un archivo.
+        """
         return hashlib.md5(datos).hexdigest()
 
     pdf = b"%PDF-1.4 contenido de prueba"
@@ -317,6 +332,18 @@ def main():
         Acepta `exportar_como` a proposito: si manana la fuente deja de
         pasarlo, esta firma deja de encajar y la prueba avisa en vez de que
         los nativos se bajen por el camino equivocado.
+
+        Args:
+            servicio: El Drive falso. No se usa; esta para que la firma
+                coincida con la de `FuenteDrive._descargar`.
+            archivo_id: Identificador del archivo, que se anota para poder
+                comprobar despues que no se bajo nada dos veces.
+            ruta: Destino local donde se escribe el contenido.
+            exportar_como: mimeType de exportacion para los nativos de Google.
+                Se anota aparte.
+
+        Returns:
+            None. Escribe el archivo.
         """
         drive.descargas.append(archivo_id)
         if exportar_como:
@@ -506,7 +533,27 @@ def main():
 
         def _descargar_con_un_fallo(servicio, archivo_id, ruta_destino,
                                     exportar_como=""):
-            """Revienta en la primera descarga y se porta bien en el resto."""
+            """
+            Revienta en la primera descarga y se porta bien en el resto.
+
+            Falla SIEMPRE para el mismo archivo, tambien en el reintento: asi
+            se comprueba lo que pasa con el que de verdad no se puede bajar, y
+            no con uno que se recupera al segundo intento.
+
+            Args:
+                servicio: El Drive falso, que se pasa al descargador bueno.
+                archivo_id: Identificador del archivo.
+                ruta_destino: Destino local. Es lo que identifica a la victima.
+                exportar_como: mimeType de exportacion, si lo hay.
+
+            Returns:
+                Lo que devuelva el descargador bueno para los demas archivos.
+
+            Raises:
+                FileNotFoundError: Siempre, para el archivo elegido como
+                    victima. Se imita el mensaje real del fallo que se vio en
+                    produccion, con el `.parcial` incluido.
+            """
             _victima["n"] += 1
             if _victima["n"] == 1:
                 _victima["quien"] = ruta_destino
@@ -551,7 +598,22 @@ def main():
 
         def _descargar_y_borrar_la_carpeta(servicio, archivo_id, ruta_destino,
                                            exportar_como=""):
-            """Se lleva la carpeta por delante en la segunda descarga."""
+            """
+            Se lleva la carpeta por delante en la segunda descarga.
+
+            Imita lo peor que puede pasar mientras se baja el corpus: que algo
+            borre la carpeta temporal a mitad del recorrido.
+
+            Args:
+                servicio: El Drive falso, que se pasa al descargador bueno.
+                archivo_id: Identificador del archivo.
+                ruta_destino: Destino local.
+                exportar_como: mimeType de exportacion, si lo hay.
+
+            Returns:
+                Lo que devuelva el descargador bueno, una vez hecho el
+                sabotaje.
+            """
             if not _sabotaje["hecho"]:
                 _sabotaje["hecho"] = True
                 shutil.rmtree(fuente.carpeta_temporal(), ignore_errors=True)
@@ -755,7 +817,19 @@ try:
     _bajadas = {"n": 0}
 
     def _bajar_ver(_servicio, _ident, ruta_destino, exportar_como=""):
-        """Escribe una tabla pequena en vez de bajar 418 MB."""
+        """
+        Escribe una tabla pequena en vez de bajar 418 MB.
+
+        Args:
+            _servicio: El Drive falso. No se usa.
+            _ident: Identificador del archivo. No se usa.
+            ruta_destino: Destino local donde se escribe la tabla.
+            exportar_como: mimeType de exportacion. No se usa; esta para que la
+                firma coincida con la de `FuenteDrive._descargar`.
+
+        Returns:
+            None. Escribe el archivo y suma una bajada al contador.
+        """
         _bajadas["n"] += 1
         with open(ruta_destino, "w", encoding="utf-8") as _fh:
             _fh.write("vereda,cobertura,area_ha\n")

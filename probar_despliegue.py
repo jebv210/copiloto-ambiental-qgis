@@ -36,7 +36,19 @@ OMITIDAS = 0
 
 
 def comprobar(titulo, condicion, detalle=""):
-    """Registra el resultado de una comprobacion."""
+    """
+    Registra el resultado de una comprobacion.
+
+    Args:
+        titulo: Nombre de la comprobacion, tal como sale en el listado.
+        condicion: Lo que se esperaba. Verdadero suma un acierto; falso anota
+            un fallo.
+        detalle: Lo que se observo de verdad. Se imprime en los dos casos,
+            porque un acierto sin el dato no deja comprobar nada a mano.
+
+    Returns:
+        None. Escribe en los contadores del modulo e imprime la linea.
+    """
     global ACIERTOS
     if condicion:
         ACIERTOS += 1
@@ -47,7 +59,21 @@ def comprobar(titulo, condicion, detalle=""):
 
 
 def omitir(titulo, motivo):
-    """Deja constancia de lo que no se pudo comprobar."""
+    """
+    Deja constancia de lo que no se pudo comprobar.
+
+    Una prueba omitida no es una prueba aprobada: se cuenta aparte para que el
+    resumen final no haga pasar por verde lo que nunca se llego a ejecutar
+    (sin clave, sin servicio levantado, sin cuota).
+
+    Args:
+        titulo: Nombre de la comprobacion que se salta.
+        motivo: Por que se salta. Es lo que se lee para decidir si hay que
+            levantar algo y volver a pasarla.
+
+    Returns:
+        None. Imprime la linea.
+    """
     global OMITIDAS
     OMITIDAS += 1
     print(f"  [--- ] {titulo}: omitido ({motivo})")
@@ -182,7 +208,19 @@ import subprocess as _sp
 
 
 def _en_contenedor(nombre, orden):
-    """Ejecuta una orden dentro de un contenedor y devuelve su salida."""
+    """
+    Ejecuta una orden dentro de un contenedor y devuelve su salida.
+
+    Args:
+        nombre: Nombre del contenedor, tal como lo lista Docker.
+        orden: Orden y argumentos, ya partidos en lista.
+
+    Returns:
+        La salida estandar sin espacios al borde, o cadena vacia si Docker no
+        esta, el contenedor no corre o la orden tardo mas de dos minutos. La
+        bateria distingue "no hay contenedor" de "el contenedor contesto mal"
+        por esta cadena vacia.
+    """
     try:
         r = _sp.run(["docker", "exec", nombre] + orden,
                     capture_output=True, text=True, timeout=120)
@@ -223,7 +261,20 @@ VIGILADOS_POR_CONTENEDOR = {
 
 
 def _resumen_local(ruta):
-    """Resumen SHA-1 de un archivo del disco."""
+    """
+    Resumen SHA-1 de un archivo del disco.
+
+    Sirve para comparar byte a byte lo que hay en el equipo con lo que hay
+    dentro del contenedor: asi se descubre una imagen construida con una
+    version vieja del codigo, que es un fallo que no da ningun error.
+
+    Args:
+        ruta: Ruta del archivo local.
+
+    Returns:
+        Los doce primeros caracteres del SHA-1 en hexadecimal, o cadena vacia
+        si el archivo no se pudo leer.
+    """
     import hashlib
     try:
         with open(ruta, "rb") as f:
@@ -451,7 +502,17 @@ import subprocess as _sp
 
 
 def _en_n8n(orden):
-    """Ejecuta una orden de n8n dentro del contenedor y devuelve su salida."""
+    """
+    Ejecuta una orden de n8n dentro del contenedor y devuelve su salida.
+
+    Args:
+        orden: Orden y argumentos, ya partidos en lista.
+
+    Returns:
+        La salida estandar y la de error juntas, porque la interfaz de linea de
+        n8n reparte sus avisos entre las dos. Si Docker falla, devuelve
+        `ERROR <motivo>`.
+    """
     try:
         r = _sp.run(["docker", "exec", "copiloto-n8n"] + orden,
                     capture_output=True, text=True, timeout=120)
@@ -624,7 +685,19 @@ comprobar("se puede vaciar el buzon",
 import urllib.request as _urllib
 
 def _preflight(origen):
-    """Pregunta a la API si aceptaria una peticion desde ese origen."""
+    """
+    Pregunta a la API si aceptaria una peticion desde ese origen.
+
+    Manda el OPTIONS que el navegador manda antes de un POST con imagen. Es la
+    unica forma de comprobar el CORS sin abrir un navegador.
+
+    Args:
+        origen: Valor de la cabecera `Origin` que se quiere probar.
+
+    Returns:
+        El `access-control-allow-origin` que contesta la API, o None si no
+        contesto o rechazo la peticion.
+    """
     peticion = _urllib.Request(f"{API}/chat/imagen", method="OPTIONS")
     peticion.add_header("Origin", origen)
     peticion.add_header("Access-Control-Request-Method", "POST")

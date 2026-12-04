@@ -109,7 +109,50 @@ Comprueba:
   puertas de entrada (local y Drive) están registradas, y una fuente
   desconocida se rechaza con un mensaje claro
 
-### 5. `probar_geometria.py` — 45 comprobaciones
+### 5. `probar_banco_preguntas.py` — 10 preguntas del listado
+
+Necesita la pila levantada y **consume cuota de Gemini**. Le hace diez
+preguntas cuya respuesta está escrita en el listado de mariposas de agosto de
+2026 que vive en Drive, y compara lo que contesta con lo que pone el
+documento.
+
+```bash
+python probar_banco_preguntas.py --api http://localhost:8000
+python probar_banco_preguntas.py --sin-modelo      # sin gastar cuota
+python probar_banco_preguntas.py --redacciones     # lo mismo, mal escrito
+python probar_banco_preguntas.py --fotos 10        # ademas, por fotografia
+python probar_banco_preguntas.py --solo-fotos      # solo esa ronda
+```
+
+Ni una especie, ni una familia, ni un nombre común están escritos en la
+batería: busca el listado en la fuente que usa el agente, lo despieza en
+filas y construye con ellas tanto la pregunta como la respuesta que espera.
+Si cambia el listado, cambian solas las preguntas.
+
+Comprueba:
+
+- Que el **listado está donde el agente puede leerlo** y se deja despiezar
+- Que el examen es **justo**: con `--sin-modelo` verifica que las nueve
+  respuestas exigidas están literalmente en el documento y que la especie
+  inventada de la décima no aparece
+- Que **acierta al menos 8 de cada 10** y que cada respuesta sobre el listado
+  **cita el documento**
+- Que **dice que no consta** cuando se le pregunta por una especie que no
+  está, en vez de dar una página inventada
+- Que, pidiéndoselo con palabras, **entrega el informe en Word** con los
+  apartados, las tablas y la bibliografía del informe base
+- Que, pidiéndoselo con palabras, **entrega el proyecto de QGIS** en un `.zip`
+  con el proyecto y las capas dentro
+- Con `--fotos N`, que **mira la fotografía y se moja**: se le envían N fotos
+  de especies del propio listado, sin nombrarlas, y se exige que proponga un
+  nombre científico en todas y que llegue al menos a la familia en la mayoría.
+  Acertar la especie exacta se **apunta como cifra, no se exige**: muchas de
+  estas mariposas pertenecen a complejos miméticos que se separan por la cara
+  ventral. Las fotos salen del identificador de iNaturalist que el listado
+  escribe en cada fila —foto y fila son el mismo taxón por construcción— y se
+  piden de **fase adulta**, porque reconocer una oruga es otra prueba distinta
+
+### 6. `probar_geometria.py` — 45 comprobaciones
 
 No necesita Docker ni red: los shapefiles de prueba se escriben byte a byte
 durante la propia batería, así que corre en una máquina recién clonada.
@@ -145,7 +188,7 @@ Comprueba:
   `.geojson` en grados dentro de `capas_extra/`, con sus atributos indexados
   **una sola vez** y no dos
 
-### 6. `probar_qgis.py` — 13 comprobaciones
+### 7. `probar_qgis.py` — 13 comprobaciones
 
 No necesita Docker, pero sí QGIS. Si QGIS no está instalado en la máquina, la
 batería **se omite** en vez de fallar.

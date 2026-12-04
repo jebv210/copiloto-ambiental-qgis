@@ -1,0 +1,34 @@
+# Puerta de la API cuando sale a internet.
+# ==============================================================================
+#
+# La API del agente no es de solo lectura: una de sus rutas lanza un reindexado
+# completo del acervo. Publicarla entera, aunque sea detras de una clave, es
+# dejar esa puerta al alcance de quien averigue la clave.
+#
+# Por eso aqui solo existen las TRES rutas que el plugin de WordPress usa. Lo
+# demas se responde 404 y ni siquiera llega al contenedor de la API.
+#
+#   /                la prueba de conexion de los ajustes (abierta, sin clave)
+#   /agente/chat     cada pregunta de cada visitante
+#   /corpus/estado   la misma prueba de conexion, ya con clave
+#
+# Si manana el plugin necesitara otra ruta, se anade aqui y en ningun otro
+# sitio.
+
+:80 {
+	@abiertas path / /agente/chat /corpus/estado
+
+	handle @abiertas {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		respond "No disponible" 404
+	}
+
+	# Sin registro de accesos: el tunel ya los cuenta y aqui solo anadiria
+	# ruido con direcciones IP de visitantes.
+	log {
+		output discard
+	}
+}
